@@ -24,8 +24,8 @@ export default function Home({ id, user, pass }) {
 
   useEffect(() => {
     if (!ses && !id) router.push('/auth/signin');
-    if(ses) {
-      id = ses.id
+    if (ses) {
+      id = ses.id;
     }
   }, []);
 
@@ -88,14 +88,14 @@ export default function Home({ id, user, pass }) {
 
       if (!Number(pin) || pin.length !== 4 || !pin) {
         return alert(
-          'Please follow a 4 number pin. Which should be numerical pin!'
+          'Please follow a 4 number pin. Which should be numerical pin!',
         );
       }
 
       supabaseClient
         .from('Users')
         .insert({ userid: id, pin: PBKDF2(pin) })
-        .then(async (a) => {
+        .then(async () => {
           alert('This is your new PIN.');
           return router.reload();
         });
@@ -114,7 +114,7 @@ export default function Home({ id, user, pass }) {
 
       if (!Number(newpin) || newpin.length !== 4 || !newpin) {
         return alert(
-          'Please follow 4 number pin. Which should be numerical pin!'
+          'Please follow 4 number pin. Which should be numerical pin!',
         );
       } else {
         supabaseClient
@@ -163,7 +163,7 @@ export default function Home({ id, user, pass }) {
                 <p
                   title="Log out"
                   onClick={() => {
-                    supabaseClient.auth.signOut().then((a) => {
+                    supabaseClient.auth.signOut().then(() => {
                       router.push('/home');
                     });
                   }}>
@@ -189,7 +189,7 @@ export default function Home({ id, user, pass }) {
                     <p
                       onClick={(e) => visible(e.target, pass.password)}
                       className={styles.blur}>
-                      {pass.password.split("").reverse().join("")}
+                      {pass.password.split('').reverse().join('')}
                     </p>
                   </div>
                 );

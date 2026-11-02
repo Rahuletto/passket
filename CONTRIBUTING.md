@@ -30,6 +30,19 @@ Changes that are cosmetic in nature and do not add anything substantial to the s
 
 * We generally reject changes to Active Support core extensions.
 
+#### **Linting and formatting**
+
+Run the fast Oxc-based linters locally before opening a pull request:
+
+```sh
+npm run lint          # oxlint
+npm run lint:fix      # oxlint --fix
+npm run format        # oxfmt
+npm run format:check  # oxfmt --check
+```
+
+`npm run format` formats the whole working tree, so run it only on files you changed (for example `npx oxfmt pages/index.tsx`). The legacy `next lint` command is still available as `npm run lint:next`. The existing ESLint and Prettier config files are kept for editor/tooling compatibility; `.oxlintrc.json` and `.oxfmtrc.json` are the source of truth for the commands above.
+
 #### **Do you have questions about the source code?**
 
 * Ask any question about how to use Passket? Contact us via email or github
