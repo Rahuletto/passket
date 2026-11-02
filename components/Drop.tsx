@@ -1,10 +1,10 @@
-import { useState } from "react";
-import { FiMoreVertical } from "react-icons/fi";
-import { MdOutlineContentCopy, MdOutlineDelete } from "react-icons/md";
-import { Password } from "../utils/types";
-import { useSupabaseClient } from "@supabase/auth-helpers-react";
+import { useState } from 'react';
+import { FiMoreVertical } from 'react-icons/fi';
+import { MdOutlineContentCopy, MdOutlineDelete } from 'react-icons/md';
+import { Password } from '../utils/types';
+import { useSupabaseClient } from '@supabase/auth-helpers-react';
 import clippy from 'copy-to-clipboard';
-import { PBKDF2 } from "../utils/pbkdf2";
+import { PBKDF2 } from '../utils/pbkdf2';
 
 const Drop: React.FC<{ userid: string; pass: Password; update: any }> = ({
   userid,
@@ -15,43 +15,42 @@ const Drop: React.FC<{ userid: string; pass: Password; update: any }> = ({
   const supabaseClient = useSupabaseClient();
 
   async function copy() {
-    const pin = prompt("PIN Code");
+    const pin = prompt('PIN Code');
     const { data: pinpass } = await supabaseClient
-      .from("Users")
-      .select("*")
-      .eq("userid", userid)
+      .from('Users')
+      .select('*')
+      .eq('userid', userid)
       .limit(1)
       .single();
 
     if (PBKDF2(pin) == pinpass.pin) {
-      fetch("/api/decrypt", {
-        method: "POST",
+      fetch('/api/decrypt', {
+        method: 'POST',
         body: JSON.stringify({ input: pass.password }),
       })
         .then((data) => data.json())
         .then((res) => {
-            clippy(res.decrypted ? res.decrypted : pass.password)
-          
-          alert("Copied the secret");
+          clippy(res.decrypted ? res.decrypted : pass.password);
+
+          alert('Copied the secret');
           setVisible(false);
         })
         .catch(() => {
-            clippy(pass.password)
-          alert("Copied the secret");
+          clippy(pass.password);
+          alert('Copied the secret');
           setVisible(false);
         });
-    } else return alert("Wrong PIN!");
+    } else return alert('Wrong PIN!');
   }
-
 
   function del() {
     const confirmation = confirm(
-      "Are you sure you want to delete ? This cannot be reversed."
+      'Are you sure you want to delete ? This cannot be reversed.',
     );
     if (confirmation == true) {
-      fetch(`/api/delete/${userid}/${pass.uid}`, {method: "DELETE"})
+      fetch(`/api/delete/${userid}/${pass.uid}`, { method: 'DELETE' })
         .then((a) => a.json())
-        .then((res) => {
+        .then(() => {
           setVisible(false);
         });
     } else return;
@@ -66,7 +65,7 @@ const Drop: React.FC<{ userid: string; pass: Password; update: any }> = ({
           </div>
           <div id="delete">
             <MdOutlineDelete
-              style={{ color: "var(--bg)" }}
+              style={{ color: 'var(--bg)' }}
               onClick={() => {
                 del();
                 update();

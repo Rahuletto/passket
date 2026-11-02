@@ -3,7 +3,6 @@ import { useState } from 'react';
 import { Password } from 'primereact/password';
 import { color } from '../pages';
 import makeid from '../utils/id';
-import { Encrypt } from '../utils/aes';
 
 /*
   "white",
@@ -47,7 +46,7 @@ const NewPass: React.FC<{ vis: any; userid: string }> = ({
         fetch(`/api/create/${userid}`, {
           method: 'POST',
           body: JSON.stringify(data),
-        }).then(a => vis('add'))
+        }).then(() => vis('add'));
       });
   }
 
