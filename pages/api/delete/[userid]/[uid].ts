@@ -1,6 +1,6 @@
 import type { NextRequest } from 'next/server';
-import { getEnv, getVault, jsonResponse } from '../../../utils/store';
-import { sessionVaultId } from '../../../utils/session';
+import { getEnv, getVault, jsonResponse } from '../../../../utils/store';
+import { sessionVaultId } from '../../../../utils/session';
 
 // DELETE /api/delete/{userid}/{uid}
 // Replaces FastAPI DELETE /api/delete/{userid}/{uid} (api/index.py, Mongo
