@@ -1,23 +1,18 @@
-import { createPagesServerClient } from '@supabase/auth-helpers-nextjs';
-import { useUser } from '@supabase/auth-helpers-react';
 import { useRouter } from 'next/router';
-import { useInsertionEffect } from 'react';
+import { useEffect } from 'react';
+
+// Migration note: this page completed the Supabase Google OAuth callback
+// (exchangeCodeForSession). There is no external IdP anymore — vault
+// unlock is handled by /api/vault/unlock — so the callback simply returns
+// to the vault home. Route kept so old bookmarks/links still resolve.
 
 export default function Callback() {
   const router = useRouter();
-  const user = useUser();
 
-  useInsertionEffect(() => {
-    if (user) router.push('/');
-
-    const timeout = setTimeout(() => {
-      if (!user) router.push('/auth/signin');
-    }, 4000);
-
-    return () => {
-      clearTimeout(timeout);
-    };
+  useEffect(() => {
+    router.push('/');
   }, []);
+
   return (
     <main
       style={{
@@ -32,23 +27,3 @@ export default function Callback() {
     </main>
   );
 }
-
-export const getServerSideProps = async (ctx) => {
-  const supabase = createPagesServerClient(ctx);
-  // Check if we have a session
-  const {
-    data: { session },
-  } = await supabase.auth.getSession();
-
-  if (session?.user)
-    return {
-      redirect: {
-        destination: '/',
-        permanent: false,
-      },
-    };
-  else
-    return {
-      props: {},
-    };
-};

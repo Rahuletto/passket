@@ -13,7 +13,7 @@ const MetaTags: React.FC = () => {
         />
 
         <meta property="og:type" content="website" />
-        <meta property="og:url" content="https://passket.vercel.app" />
+        <meta property="og:url" content="https://passket.marban.workers.dev" />
         <meta property="og:title" content="Passket" />
         <meta property="og:color" content="#FFC633" />
         <meta name="theme-color" content="#FFC633" />
@@ -23,7 +23,7 @@ const MetaTags: React.FC = () => {
         />
 
         <meta property="twitter:card" content="summary_large_image" />
-        <meta property="twitter:url" content="https://passket.vercel.app" />
+        <meta property="twitter:url" content="https://passket.marban.workers.dev" />
         <meta property="twitter:title" content="Passket" />
         <meta
           property="twitter:description"

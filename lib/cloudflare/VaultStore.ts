@@ -61,6 +61,26 @@ export class VaultStore extends DurableObject {
     );
   }
 
+  async getSalt(): Promise<string | null> {
+    const rows = this.sql
+      .exec("SELECT value FROM meta WHERE key = 'salt'")
+      .toArray();
+    if (rows.length === 0) return null;
+    return (rows[0].value as string) ?? null;
+  }
+
+  async setSalt(salt: string): Promise<void> {
+    this.sql.exec(
+      `INSERT INTO meta (key, value) VALUES ('salt', ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+      salt,
+    );
+  }
+
+  async hasPin(): Promise<boolean> {
+    return (await this.getPin()) !== null;
+  }
+
   async getKeys(): Promise<
     { uid: string; provider: string; account: string; password: string; color: number }[]
   > {

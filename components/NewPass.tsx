@@ -35,11 +35,18 @@ const NewPass: React.FC<{ vis: any; userid: string }> = ({
     })
       .then((data) => data.json())
       .then((res) => {
+        // Migration fix: the original fell back to storing the PLAINTEXT
+        // password (`res.encrypted || pass`) when encryption failed. Never
+        // store plaintext — abort instead (e.g. vault locked -> 401).
+        if (!res.encrypted) {
+          alert('Could not encrypt. Unlock your vault and try again.');
+          return;
+        }
         const data = {
           uid: makeid(8),
           provider: prov,
           account: name,
-          password: res.encrypted || pass,
+          password: res.encrypted,
           color: color.findIndex((e) => e == clr),
         };
 
