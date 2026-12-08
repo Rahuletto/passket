@@ -23,6 +23,15 @@ export interface WorkerEnv {
       deleteKey(uid: string): Promise<void>;
       markOwned(uid: string): Promise<void>;
       isLegacyKey(uid: string): Promise<boolean>;
+      unlockAttemptState(
+        key: string,
+      ): Promise<{ locked: boolean; retryAfterSeconds: number }>;
+      recordUnlockFailure(
+        key: string,
+        maxAttempts: number,
+        lockSeconds: number,
+      ): Promise<{ locked: boolean; retryAfterSeconds: number }>;
+      clearUnlockFailures(key: string): Promise<void>;
       clearAll(): Promise<void>;
     };
   };

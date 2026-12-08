@@ -43,12 +43,22 @@ export class VaultStore extends DurableObject {
          color INTEGER NOT NULL DEFAULT 0
        )`,
     );
-
-    // Newly stored entries are marked so a foreign v1 blob copied into
-    // another vault cannot be replayed as "owned" legacy data.
+    // Additive tables. `owned_keys` marks entries written after the v2
+    // rollout: only unmarked (pre-existing) v1 rows may be legacy-decrypted,
+    // so copying a foreign v1 blob into another vault via /api/create cannot
+    // turn it into an "owned" legacy blob. `unlock_attempts` holds bounded,
+    // expiring per-(vaultId, IP) lockout state — no unbounded in-memory maps.
     this.sql.exec(
       `CREATE TABLE IF NOT EXISTS owned_keys (
          uid TEXT PRIMARY KEY
+       )`,
+    );
+    this.sql.exec(
+      `CREATE TABLE IF NOT EXISTS unlock_attempts (
+         key TEXT PRIMARY KEY,
+         failures INTEGER NOT NULL DEFAULT 0,
+         locked_until INTEGER NOT NULL DEFAULT 0,
+         updated_at INTEGER NOT NULL
        )`,
     );
   }
@@ -147,6 +157,75 @@ export class VaultStore extends DurableObject {
       .exec("SELECT uid FROM owned_keys WHERE uid = ?", uid)
       .toArray();
     return rows.length === 0;
+  }
+
+  private pruneAttempts(now: number): void {
+    // Lockouts expire after their window; stale counters expire after 24h.
+    // This keeps the table bounded instead of growing per failed request.
+    this.sql.exec(
+      `DELETE FROM unlock_attempts
+       WHERE (locked_until > 0 AND locked_until <= ?)
+          OR updated_at < ?`,
+      now,
+      now - 24 * 60 * 60 * 1000,
+    );
+  }
+
+  async unlockAttemptState(
+    key: string,
+  ): Promise<{ locked: boolean; retryAfterSeconds: number }> {
+    const now = Date.now();
+    this.pruneAttempts(now);
+    const rows = this.sql
+      .exec(
+        "SELECT failures, locked_until FROM unlock_attempts WHERE key = ?",
+        key,
+      )
+      .toArray();
+    const lockedUntil = Number(rows[0]?.locked_until ?? 0);
+    if (lockedUntil > now)
+      return {
+        locked: true,
+        retryAfterSeconds: Math.ceil((lockedUntil - now) / 1000),
+      };
+    return { locked: false, retryAfterSeconds: 0 };
+  }
+
+  async recordUnlockFailure(
+    key: string,
+    maxAttempts: number,
+    lockSeconds: number,
+  ): Promise<{ locked: boolean; retryAfterSeconds: number }> {
+    const now = Date.now();
+    this.pruneAttempts(now);
+    const rows = this.sql
+      .exec(
+        "SELECT failures, locked_until FROM unlock_attempts WHERE key = ?",
+        key,
+      )
+      .toArray();
+    const failures = Number(rows[0]?.failures ?? 0) + 1;
+    const lockedUntil = failures >= maxAttempts ? now + lockSeconds * 1000 : 0;
+    this.sql.exec(
+      `INSERT INTO unlock_attempts (key, failures, locked_until, updated_at)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET
+         failures = excluded.failures,
+         locked_until = excluded.locked_until,
+         updated_at = excluded.updated_at`,
+      key,
+      failures,
+      lockedUntil,
+      now,
+    );
+    return {
+      locked: lockedUntil > now,
+      retryAfterSeconds: lockedUntil > now ? lockSeconds : 0,
+    };
+  }
+
+  async clearUnlockFailures(key: string): Promise<void> {
+    this.sql.exec("DELETE FROM unlock_attempts WHERE key = ?", key);
   }
 
   async clearAll(): Promise<void> {
