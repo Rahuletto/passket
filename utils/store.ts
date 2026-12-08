@@ -21,6 +21,8 @@ export interface WorkerEnv {
         color: number;
       }): Promise<void>;
       deleteKey(uid: string): Promise<void>;
+      markOwned(uid: string): Promise<void>;
+      isLegacyKey(uid: string): Promise<boolean>;
       clearAll(): Promise<void>;
     };
   };

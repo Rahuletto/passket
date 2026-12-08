@@ -43,6 +43,14 @@ export class VaultStore extends DurableObject {
          color INTEGER NOT NULL DEFAULT 0
        )`,
     );
+
+    // Newly stored entries are marked so a foreign v1 blob copied into
+    // another vault cannot be replayed as "owned" legacy data.
+    this.sql.exec(
+      `CREATE TABLE IF NOT EXISTS owned_keys (
+         uid TEXT PRIMARY KEY
+       )`,
+    );
   }
 
   async getPin(): Promise<string | null> {
@@ -121,6 +129,24 @@ export class VaultStore extends DurableObject {
 
   async deleteKey(uid: string): Promise<void> {
     this.sql.exec("DELETE FROM keys WHERE uid = ?", uid);
+    this.sql.exec("DELETE FROM owned_keys WHERE uid = ?", uid);
+  }
+
+  /** Mark a newly written entry as post-v2 (not eligible for legacy decrypt). */
+  async markOwned(uid: string): Promise<void> {
+    this.sql.exec(
+      `INSERT INTO owned_keys (uid) VALUES (?)
+       ON CONFLICT(uid) DO NOTHING`,
+      uid,
+    );
+  }
+
+  /** True only for rows that predate the v2 rollout (no ownership marker). */
+  async isLegacyKey(uid: string): Promise<boolean> {
+    const rows = this.sql
+      .exec("SELECT uid FROM owned_keys WHERE uid = ?", uid)
+      .toArray();
+    return rows.length === 0;
   }
 
   async clearAll(): Promise<void> {
