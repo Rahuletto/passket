@@ -10,6 +10,7 @@ import styles from '../../styles/Signin.module.css';
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/router';
 import { PBKDF2 } from '../../utils/pbkdf2';
+import { readJson } from '../../utils/json';
 
 const VAULT_KEY = 'passket_vault_id';
 
@@ -40,7 +41,7 @@ export default function SignIn() {
       return alert('Please follow 4 number pin. Which should be numerical pin!');
     }
     const state = await fetch(`/api/fetch/${vaultId}`)
-      .then((r) => r.json())
+      .then((r) => readJson<{ salt?: string | null }>(r, {}))
       .catch(() => null);
     if (!state?.salt) return alert('Vault not found. Check the vault ID.');
     const pinHash = await PBKDF2(pin, state.salt);
@@ -56,7 +57,7 @@ export default function SignIn() {
       return alert('Please follow a 4 number pin. Which should be numerical pin!');
     }
     const created = await fetch('/api/vault/create', { method: 'POST' })
-      .then((r) => r.json())
+      .then((r) => readJson<{ vaultId?: string; salt?: string }>(r, {}))
       .catch(() => null);
     if (!created?.vaultId) return alert('Could not create a vault. Try again.');
 

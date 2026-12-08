@@ -4,6 +4,7 @@ import { MdOutlineContentCopy, MdOutlineDelete } from 'react-icons/md';
 import { Password } from '../utils/types';
 import clippy from 'copy-to-clipboard';
 import { PBKDF2 } from '../utils/pbkdf2';
+import { readJson } from '../utils/json';
 
 // Migration note: copy() previously fetched the PIN verifier from Supabase
 // (`Users` table) and compared PBKDF2(pin) locally. Now the salt comes from
@@ -28,7 +29,7 @@ const Drop: React.FC<{ userid: string; pass: Password; update: any; salt?: strin
     let vaultSalt = salt;
     if (!vaultSalt) {
       const state = await fetch(`/api/fetch/${userid}`)
-        .then((r) => r.json())
+        .then((r) => readJson<{ salt?: string | null }>(r, {}))
         .catch(() => null);
       vaultSalt = state?.salt;
     }
@@ -45,18 +46,17 @@ const Drop: React.FC<{ userid: string; pass: Password; update: any; salt?: strin
       method: 'POST',
       body: JSON.stringify({ input: pass.password }),
     })
-      .then((data) => data.json())
+      .then((data) => readJson<{ decrypted?: string }>(data, {}))
       .then((res) => {
-        clippy(res.decrypted ? res.decrypted : pass.password);
-
+        if (typeof res.decrypted !== 'string') {
+          alert('Could not decrypt. Vault locked or ciphertext not owned.');
+          return;
+        }
+        clippy(res.decrypted);
         alert('Copied the secret');
         setVisible(false);
       })
-      .catch(() => {
-        clippy(pass.password);
-        alert('Copied the secret');
-        setVisible(false);
-      });
+      .catch(() => alert('Could not decrypt. Please try again.'));
   }
 
   function del() {
@@ -65,7 +65,7 @@ const Drop: React.FC<{ userid: string; pass: Password; update: any; salt?: strin
     );
     if (confirmation == true) {
       fetch(`/api/delete/${userid}/${pass.uid}`, { method: 'DELETE' })
-        .then((a) => a.json())
+        .then((a) => readJson<{ status?: string }>(a, {}))
         .then((res) => {
           if (res?.status === 'success') setVisible(false);
           else alert('Could not delete. Unlock your vault first.');

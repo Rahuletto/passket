@@ -1,6 +1,7 @@
 import type { NextRequest } from 'next/server';
 import { getEnv, getVault, jsonResponse } from '../../../utils/store';
 import { sessionVaultId, timingSafeEqual } from '../../../utils/session';
+import { readJson } from '../../../utils/json';
 
 // POST /api/vault/set-pin { vaultId?, pinHash, oldPinHash? }
 // First set (no pin stored): body vaultId identifies the just-created vault;
@@ -17,7 +18,11 @@ export default async function handler(req: NextRequest) {
   if (req.method !== 'POST')
     return jsonResponse({ error: 'Method not allowed' }, 405);
 
-  const body = await req.json().catch(() => ({}));
+  const body = await readJson<{
+    pinHash?: unknown;
+    vaultId?: unknown;
+    oldPinHash?: unknown;
+  }>(req, {});
   const pinHash = typeof body?.pinHash === 'string' ? body.pinHash : '';
   if (!PIN_HASH_RE.test(pinHash))
     return jsonResponse({ error: 'Invalid pin hash' }, 400);

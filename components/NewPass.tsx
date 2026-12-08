@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Password } from 'primereact/password';
 import { color } from '../pages';
 import makeid from '../utils/id';
+import { readJson } from '../utils/json';
 
 /*
   "white",
@@ -33,7 +34,7 @@ const NewPass: React.FC<{ vis: any; userid: string }> = ({
         input: pass,
       }),
     })
-      .then((data) => data.json())
+      .then((data) => readJson<{ encrypted?: string }>(data, {}))
       .then((res) => {
         // Migration fix: the original fell back to storing the PLAINTEXT
         // password (`res.encrypted || pass`) when encryption failed. Never

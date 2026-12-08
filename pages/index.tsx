@@ -6,6 +6,7 @@ import Drop from '../components/Drop';
 import NewPass from '../components/NewPass';
 
 import { PBKDF2 } from '../utils/pbkdf2';
+import { readJson } from '../utils/json';
 
 // Migration note: this page previously used Supabase Auth (Google OAuth) for
 // identity and the Supabase `Users` table for the PIN verifier, with
@@ -38,7 +39,7 @@ export default function Home() {
 
   async function fetchState(id: string) {
     const res = await fetch(`/api/fetch/${id}`)
-      .then((a) => a.json())
+      .then((a) => readJson<{ keys?: any[]; hasPin?: boolean; salt?: string | null }>(a, {}))
       .catch(() => null);
     if (res) {
       setPasses(res.keys || []);
@@ -57,7 +58,7 @@ export default function Home() {
     setVaultId(id);
     fetchState(id).then(() => setLoaded(true));
     fetch('/api/vault/session')
-      .then((r) => r.json())
+      .then((r) => readJson<{ unlocked?: boolean }>(r, {}))
       .then((r) => setUnlocked(!!r.unlocked))
       .catch(() => {});
   }, []);
@@ -91,15 +92,18 @@ export default function Home() {
       method: 'POST',
       body: JSON.stringify({ input: pass }),
     })
-      .then((data) => data.json())
+      .then((data) => readJson<{ decrypted?: string }>(data, {}))
       .then((res) => {
-        element.innerText = res.decrypted ? res.decrypted : pass;
+        // Never fall back to displaying the ciphertext as if it were the
+        // secret when decryption fails.
+        if (typeof res.decrypted !== 'string') {
+          alert('Could not decrypt. Vault locked or ciphertext not owned.');
+          return;
+        }
+        element.innerText = res.decrypted;
         element.style.filter = 'none';
       })
-      .catch(() => {
-        element.innerText = pass;
-        element.style.filter = 'none';
-      });
+      .catch(() => alert('Could not decrypt. Please try again.'));
 
     setTimeout(() => {
       element.innerText = pass;
@@ -127,7 +131,7 @@ export default function Home() {
     let vaultSalt = salt;
     if (!id) {
       const created = await fetch('/api/vault/create', { method: 'POST' })
-        .then((r) => r.json())
+        .then((r) => readJson<{ vaultId?: string; salt?: string }>(r, {}))
         .catch(() => null);
       if (!created?.vaultId) return alert('Could not create a vault. Try again.');
       id = created.vaultId;
