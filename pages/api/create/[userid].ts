@@ -1,14 +1,25 @@
 import type { NextRequest } from 'next/server';
 import { getEnv, getVault, jsonResponse } from '../../../utils/store';
 import { sessionVaultId } from '../../../utils/session';
+import { isValidCiphertext } from '../../../utils/ciphertext';
+import { readJson } from '../../../utils/json';
 
 // POST /api/create/{userid} { uid, provider, account, password, color }
-// Replaces FastAPI POST /api/create/{userid} (api/index.py, Mongo push).
-// `password` must already be ciphertext (from /api/encrypt) — the DO stores
-// ciphertext only. Requires unlocked session for the same vault.
+// `password` must already be ciphertext (v1 or v2 wire format with strict
+// base64 and GCM IV/tag lengths) — plaintext is rejected with 400 so the DO
+// cannot be made to store secrets in the clear. New writes are marked so a
+// foreign legacy blob copied into a vault cannot be legacy-decrypted there.
 // Response shape preserved: { userid, data: { userid, keys }, status, code }.
 
 export const config = { runtime: 'edge' };
+
+type CreateBody = {
+  uid?: unknown;
+  provider?: unknown;
+  account?: unknown;
+  password?: unknown;
+  color?: unknown;
+};
 
 export default async function handler(req: NextRequest) {
   if (req.method !== 'POST')
@@ -20,19 +31,24 @@ export default async function handler(req: NextRequest) {
   if (!vaultId || vaultId !== userid)
     return jsonResponse({ error: 'Vault locked' }, 401);
 
-  const body = await req.json().catch(() => ({}));
+  const body = await readJson<CreateBody>(req, {});
   const { uid, provider, account, password, color } = body || {};
   if (!uid || !provider || !account || !password)
     return jsonResponse({ error: 'Missing key fields' }, 400);
 
-  const vault = await getVault(userid);
-  await vault.addKey({
+  if (!isValidCiphertext(password))
+    return jsonResponse({ error: 'Password must be ciphertext' }, 400);
+
+  const entry = {
     uid: String(uid),
     provider: String(provider),
     account: String(account),
     password: String(password),
     color: Number(color) || 0,
-  });
+  };
+  const vault = await getVault(userid);
+  await vault.addKey(entry);
+  await vault.markOwned(entry.uid);
   const keys = await vault.getKeys();
   return jsonResponse({
     userid,
