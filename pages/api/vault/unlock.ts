@@ -3,7 +3,6 @@ import { getEnv, getVault, jsonResponse } from '../../../utils/store';
 import {
   sessionCookieHeader,
   signSession,
-  timingSafeEqual,
 } from '../../../utils/session';
 import { readJson } from '../../../utils/json';
 
@@ -12,7 +11,9 @@ import { readJson } from '../../../utils/json';
 // sent). Server compares against the stored verifier; on match it sets the
 // HttpOnly unlocked-session cookie used by encrypt/decrypt/mutations.
 // Wrong PIN -> 401; after 5 failures the (vaultId, CF-Connecting-IP) bucket
-// returns 429. Counters live in the vault DO, not in an unbounded global Map.
+// returns 429. The lockout check, verifier comparison and counter update all
+// happen in ONE Durable Object method (attemptUnlock) so parallel requests
+// cannot race the cap; the cookie is minted here only on success.
 
 export const config = { runtime: 'edge' };
 
@@ -36,30 +37,29 @@ export default async function handler(req: NextRequest) {
   const attemptKey = `${vaultId}|${clientIp}`;
 
   const vault = await getVault(vaultId);
-  const state = await vault.unlockAttemptState(attemptKey);
-  if (state.locked)
+  const attempt = await vault.attemptUnlock({
+    attemptKey,
+    pinHash,
+    maxAttempts: MAX_FAILED_ATTEMPTS,
+    lockSeconds: LOCKOUT_SECONDS,
+  });
+
+  if (attempt.status === 'locked')
     return jsonResponse(
       { error: LOCKED_MESSAGE },
       429,
-      { 'retry-after': String(state.retryAfterSeconds) },
+      { 'retry-after': String(attempt.retryAfterSeconds) },
     );
-
-  const stored = await vault.getPin();
-  if (!stored) return jsonResponse({ error: 'No pin set for this vault' }, 404);
-  if (!timingSafeEqual(pinHash, stored)) {
-    const failed = await vault.recordUnlockFailure(
-      attemptKey,
-      MAX_FAILED_ATTEMPTS,
-      LOCKOUT_SECONDS,
-    );
+  if (attempt.status === 'no-pin')
+    return jsonResponse({ error: 'No pin set for this vault' }, 404);
+  if (attempt.status === 'wrong')
     return jsonResponse(
-      { error: failed.locked ? LOCKED_MESSAGE : 'Wrong Pin!' },
-      failed.locked ? 429 : 401,
-      failed.locked ? { 'retry-after': String(failed.retryAfterSeconds) } : undefined,
+      { error: attempt.locked ? LOCKED_MESSAGE : 'Wrong Pin!' },
+      attempt.locked ? 429 : 401,
+      attempt.locked ? { 'retry-after': String(attempt.retryAfterSeconds) } : undefined,
     );
-  }
 
-  await vault.clearUnlockFailures(attemptKey);
+  // status === 'ok' — the only branch that mints a session.
   const env = await getEnv();
   const cookie = await signSession(vaultId, env.ENCRYPT_KEY);
   return jsonResponse({ status: 'unlocked' }, 200, {

@@ -1,6 +1,8 @@
 // Access Worker env + the per-vault Durable Object from route handlers.
 // Follows the CodeBoard migration precedent (dynamic cloudflare:workers import).
 
+import type { UnlockAttemptInput, UnlockAttemptResult } from "../lib/cloudflare/VaultStore";
+
 export interface WorkerEnv {
   VAULT_STORE: {
     idFromName(name: string): unknown;
@@ -32,6 +34,8 @@ export interface WorkerEnv {
         lockSeconds: number,
       ): Promise<{ locked: boolean; retryAfterSeconds: number }>;
       clearUnlockFailures(key: string): Promise<void>;
+      /** Whole unlock attempt (check + compare + counter write) in one DO call. */
+      attemptUnlock(input: UnlockAttemptInput): Promise<UnlockAttemptResult>;
       clearAll(): Promise<void>;
     };
   };

@@ -11,6 +11,22 @@
  */
 
 import { DurableObject } from "cloudflare:workers";
+import { timingSafeEqual } from "../../utils/session";
+
+/** Input for the single-RPC, serialized unlock attempt. */
+export interface UnlockAttemptInput {
+  attemptKey: string;
+  pinHash: string;
+  maxAttempts: number;
+  lockSeconds: number;
+}
+
+/** Discriminated outcome of an unlock attempt; the Worker mints a cookie only on "ok". */
+export type UnlockAttemptResult =
+  | { status: "ok" }
+  | { status: "wrong"; locked: boolean; retryAfterSeconds: number }
+  | { status: "locked"; retryAfterSeconds: number }
+  | { status: "no-pin" };
 
 interface SqlCursor {
   toArray(): Record<string, unknown>[];
@@ -24,6 +40,21 @@ interface DurableObjectCtx {
 
 export class VaultStore extends DurableObject {
   private sql: SqlStorage;
+  // Explicit in-DO serialization. A Durable Object input gate serializes
+  // *calls*, but an awaited storage operation could still let a later RPC
+  // interleave a check with its write. Every lockout-related RPC chains onto
+  // this tail so one attempt reads state, compares, and writes the counter
+  // without another attempt observing a half-updated bucket.
+  private unlockTail: Promise<unknown> = Promise.resolve();
+
+  private serializeUnlock<T>(work: () => T | Promise<T>): Promise<T> {
+    const result = this.unlockTail.then(work);
+    this.unlockTail = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
+  }
 
   constructor(ctx: DurableObjectCtx, env?: unknown) {
     super(ctx as never, env as never);
@@ -63,12 +94,16 @@ export class VaultStore extends DurableObject {
     );
   }
 
-  async getPin(): Promise<string | null> {
+  private readPin(): string | null {
     const rows = this.sql
       .exec("SELECT value FROM meta WHERE key = 'pin'")
       .toArray();
     if (rows.length === 0) return null;
     return (rows[0].value as string) ?? null;
+  }
+
+  async getPin(): Promise<string | null> {
+    return this.readPin();
   }
 
   async setPin(pinHash: string): Promise<void> {
@@ -171,10 +206,10 @@ export class VaultStore extends DurableObject {
     );
   }
 
-  async unlockAttemptState(
+  private readAttempt(
     key: string,
-  ): Promise<{ locked: boolean; retryAfterSeconds: number }> {
-    const now = Date.now();
+    now: number,
+  ): { failures: number; lockedUntil: number } {
     this.pruneAttempts(now);
     const rows = this.sql
       .exec(
@@ -182,30 +217,18 @@ export class VaultStore extends DurableObject {
         key,
       )
       .toArray();
-    const lockedUntil = Number(rows[0]?.locked_until ?? 0);
-    if (lockedUntil > now)
-      return {
-        locked: true,
-        retryAfterSeconds: Math.ceil((lockedUntil - now) / 1000),
-      };
-    return { locked: false, retryAfterSeconds: 0 };
+    return {
+      failures: Number(rows[0]?.failures ?? 0),
+      lockedUntil: Number(rows[0]?.locked_until ?? 0),
+    };
   }
 
-  async recordUnlockFailure(
+  private writeAttempt(
     key: string,
-    maxAttempts: number,
-    lockSeconds: number,
-  ): Promise<{ locked: boolean; retryAfterSeconds: number }> {
-    const now = Date.now();
-    this.pruneAttempts(now);
-    const rows = this.sql
-      .exec(
-        "SELECT failures, locked_until FROM unlock_attempts WHERE key = ?",
-        key,
-      )
-      .toArray();
-    const failures = Number(rows[0]?.failures ?? 0) + 1;
-    const lockedUntil = failures >= maxAttempts ? now + lockSeconds * 1000 : 0;
+    failures: number,
+    lockedUntil: number,
+    now: number,
+  ): void {
     this.sql.exec(
       `INSERT INTO unlock_attempts (key, failures, locked_until, updated_at)
        VALUES (?, ?, ?, ?)
@@ -218,14 +241,84 @@ export class VaultStore extends DurableObject {
       lockedUntil,
       now,
     );
-    return {
-      locked: lockedUntil > now,
-      retryAfterSeconds: lockedUntil > now ? lockSeconds : 0,
-    };
+  }
+
+  async unlockAttemptState(
+    key: string,
+  ): Promise<{ locked: boolean; retryAfterSeconds: number }> {
+    return this.serializeUnlock(() => {
+      const now = Date.now();
+      const { lockedUntil } = this.readAttempt(key, now);
+      return {
+        locked: lockedUntil > now,
+        retryAfterSeconds:
+          lockedUntil > now ? Math.ceil((lockedUntil - now) / 1000) : 0,
+      };
+    });
+  }
+
+  async recordUnlockFailure(
+    key: string,
+    maxAttempts: number,
+    lockSeconds: number,
+  ): Promise<{ locked: boolean; retryAfterSeconds: number }> {
+    return this.serializeUnlock(() => {
+      const now = Date.now();
+      const { failures } = this.readAttempt(key, now);
+      const next = failures + 1;
+      const lockedUntil = next >= maxAttempts ? now + lockSeconds * 1000 : 0;
+      this.writeAttempt(key, next, lockedUntil, now);
+      return {
+        locked: lockedUntil > now,
+        retryAfterSeconds: lockedUntil > now ? lockSeconds : 0,
+      };
+    });
   }
 
   async clearUnlockFailures(key: string): Promise<void> {
-    this.sql.exec("DELETE FROM unlock_attempts WHERE key = ?", key);
+    return this.serializeUnlock(() => {
+      this.sql.exec("DELETE FROM unlock_attempts WHERE key = ?", key);
+    });
+  }
+
+  /**
+   * One serialized DO call performs the entire unlock attempt: lockout check,
+   * constant-time verifier comparison, failure increment/clear and the result
+   * that decides whether the Worker may mint a session. Splitting these steps
+   * into separate RPCs allowed a parallel burst to share a stale "unlocked"
+   * observation and bypass the failure cap.
+   */
+  async attemptUnlock(input: UnlockAttemptInput): Promise<UnlockAttemptResult> {
+    return this.serializeUnlock(() => {
+      const now = Date.now();
+      const { failures, lockedUntil } = this.readAttempt(
+        input.attemptKey,
+        now,
+      );
+      if (lockedUntil > now) {
+        return {
+          status: "locked" as const,
+          retryAfterSeconds: Math.ceil((lockedUntil - now) / 1000),
+        };
+      }
+      const stored = this.readPin();
+      if (stored === null) return { status: "no-pin" as const };
+      if (!timingSafeEqual(input.pinHash, stored)) {
+        const next = failures + 1;
+        const newLockedUntil =
+          next >= input.maxAttempts ? now + input.lockSeconds * 1000 : 0;
+        this.writeAttempt(input.attemptKey, next, newLockedUntil, now);
+        return {
+          status: "wrong" as const,
+          locked: newLockedUntil > now,
+          retryAfterSeconds: newLockedUntil > now ? input.lockSeconds : 0,
+        };
+      }
+      // Success clears the bucket; no failure from this (vaultId, IP) carries
+      // forward into later attempts.
+      this.sql.exec("DELETE FROM unlock_attempts WHERE key = ?", input.attemptKey);
+      return { status: "ok" as const };
+    });
   }
 
   async clearAll(): Promise<void> {
