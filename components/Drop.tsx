@@ -2,45 +2,61 @@ import { useState } from 'react';
 import { FiMoreVertical } from 'react-icons/fi';
 import { MdOutlineContentCopy, MdOutlineDelete } from 'react-icons/md';
 import { Password } from '../utils/types';
-import { useSupabaseClient } from '@supabase/auth-helpers-react';
 import clippy from 'copy-to-clipboard';
 import { PBKDF2 } from '../utils/pbkdf2';
+import { readJson } from '../utils/json';
 
-const Drop: React.FC<{ userid: string; pass: Password; update: any }> = ({
+// Migration note: copy() previously fetched the PIN verifier from Supabase
+// (`Users` table) and compared PBKDF2(pin) locally. Now the salt comes from
+// /api/fetch/{userid} (prop `salt`, or fetched here) and the verifier is
+// checked server-side by POST /api/vault/unlock, which also establishes the
+// session /api/decrypt now requires. Raw PIN never leaves the browser.
+
+const Drop: React.FC<{ userid: string; pass: Password; update: any; salt?: string | null }> = ({
   userid,
   pass,
   update,
+  salt,
 }) => {
   const [visible, setVisible] = useState(false);
-  const supabaseClient = useSupabaseClient();
 
   async function copy() {
     const pin = prompt('PIN Code');
-    const { data: pinpass } = await supabaseClient
-      .from('Users')
-      .select('*')
-      .eq('userid', userid)
-      .limit(1)
-      .single();
+    if (!pin || !/^\d{4}$/.test(pin)) {
+      return alert('Please follow 4 number pin. Which should be numerical pin!');
+    }
 
-    if (PBKDF2(pin) == pinpass.pin) {
-      fetch('/api/decrypt', {
-        method: 'POST',
-        body: JSON.stringify({ input: pass.password }),
+    let vaultSalt = salt;
+    if (!vaultSalt) {
+      const state = await fetch(`/api/fetch/${userid}`)
+        .then((r) => readJson<{ salt?: string | null }>(r, {}))
+        .catch(() => null);
+      vaultSalt = state?.salt;
+    }
+    if (!vaultSalt) return alert('Vault not loaded. Please refresh.');
+
+    const pinHash = await PBKDF2(pin, vaultSalt);
+    const unlockRes = await fetch('/api/vault/unlock', {
+      method: 'POST',
+      body: JSON.stringify({ vaultId: userid, pinHash }),
+    }).catch(() => null);
+    if (!unlockRes?.ok) return alert('Wrong PIN!');
+
+    fetch('/api/decrypt', {
+      method: 'POST',
+      body: JSON.stringify({ input: pass.password }),
+    })
+      .then((data) => readJson<{ decrypted?: string }>(data, {}))
+      .then((res) => {
+        if (typeof res.decrypted !== 'string') {
+          alert('Could not decrypt. Vault locked or ciphertext not owned.');
+          return;
+        }
+        clippy(res.decrypted);
+        alert('Copied the secret');
+        setVisible(false);
       })
-        .then((data) => data.json())
-        .then((res) => {
-          clippy(res.decrypted ? res.decrypted : pass.password);
-
-          alert('Copied the secret');
-          setVisible(false);
-        })
-        .catch(() => {
-          clippy(pass.password);
-          alert('Copied the secret');
-          setVisible(false);
-        });
-    } else return alert('Wrong PIN!');
+      .catch(() => alert('Could not decrypt. Please try again.'));
   }
 
   function del() {
@@ -49,10 +65,12 @@ const Drop: React.FC<{ userid: string; pass: Password; update: any }> = ({
     );
     if (confirmation == true) {
       fetch(`/api/delete/${userid}/${pass.uid}`, { method: 'DELETE' })
-        .then((a) => a.json())
-        .then(() => {
-          setVisible(false);
-        });
+        .then((a) => readJson<{ status?: string }>(a, {}))
+        .then((res) => {
+          if (res?.status === 'success') setVisible(false);
+          else alert('Could not delete. Unlock your vault first.');
+        })
+        .catch(() => alert('Could not delete. Unlock your vault first.'));
     } else return;
   }
 

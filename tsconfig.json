@@ -19,14 +19,17 @@
     "resolveJsonModule": true,
     "isolatedModules": true,
     "jsx": "preserve",
-    "incremental": true
+    "incremental": true,
+    "paths": {
+      "cf/config": ["./node_modules/@cloudflare/config/dist/public.d.mts"]
+    }
   },
   "include": [
     "next-env.d.ts",
     "**/*.ts",
     "**/*.tsx",
     "pages/map.xml.ts"
-, "next.config.js"  ],
+, "next.config.js", ".cloudflare/types"  ],
   "exclude": [
     "node_modules"
   ]
